@@ -1,0 +1,116 @@
+import cv2
+import mediapipe as mp
+import serial
+import math
+
+# Connect Python to Arduino/ESP32 using USB cable
+# Change COM11 to your own port number
+arduino = serial.Serial('COM11', 115200)
+
+# Start webcam
+cam = cv2.VideoCapture(0)
+
+# Load MediaPipe Hand Tracking AI model
+hands = mp.solutions.hands.Hands()
+
+# Tool used to draw hand skeleton on screen
+draw = mp.solutions.drawing_utils
+
+print("AI Hand Tracking Started")
+print("Press Q to Quit")
+
+# Main loop runs continuously
+while True:
+
+    # Read live video frame from webcam
+    _, frame = cam.read()
+
+    # Flip camera horizontally for mirror effect
+    # So movement feels natural to user
+    frame = cv2.flip(frame, 1)
+
+    # Convert image from BGR to RGB
+    # MediaPipe AI only understands RGB format
+    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
+    # Detect hand and finger landmarks
+    result = hands.process(rgb)
+
+    # If hand is detected
+    if result.multi_hand_landmarks:
+
+        # Loop through all detected hands
+        for hand in result.multi_hand_landmarks:
+
+            # Draw AI hand skeleton
+            draw.draw_landmarks(
+                frame,
+                hand,
+                mp.solutions.hands.HAND_CONNECTIONS
+            )
+
+            # Get camera frame width and height
+            h, w, _ = frame.shape
+
+            # Get Thumb Tip coordinates
+            # Landmark 4 = Thumb Tip
+            x1 = int(hand.landmark[4].x * w)
+            y1 = int(hand.landmark[4].y * h)
+
+            # Get Index Finger Tip coordinates
+            # Landmark 8 = Index Finger Tip
+            x2 = int(hand.landmark[8].x * w)
+            y2 = int(hand.landmark[8].y * h)
+
+            # Draw circles on fingertips
+            cv2.circle(frame, (x1, y1), 10, (255,0,255), -1)
+            cv2.circle(frame, (x2, y2), 10, (255,0,255), -1)
+
+            # Draw line between fingers
+            cv2.line(frame, (x1,y1), (x2,y2), (255,0,255), 3)
+
+            # Calculate distance between fingers
+            # Small distance = fingers close
+            # Large distance = fingers far
+            distance = math.hypot(x2-x1, y2-y1)
+
+            # Convert finger distance into servo angle
+            # Example:
+            # small distance -> small angle
+            # large distance -> large angle
+            angle = int(distance)
+
+            # Limit angle between 0 and 180
+            # Protects servo motor from invalid values
+            angle = min(max(angle, 0), 180)
+
+            # Send angle to Arduino/ESP32
+            # Servo rotates based on finger movement
+            arduino.write(f"{angle}\n".encode())
+
+            # Show angle on screen
+            cv2.putText(
+                frame,
+                f"Angle: {angle}",
+                (50,50),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1,
+                (0,255,0),
+                2
+            )
+
+    # Show final camera output
+    cv2.imshow("AI Hand Control", frame)
+
+    # Press Q key to stop program
+    if cv2.waitKey(1) == ord('q'):
+        break
+
+# Release webcam properly
+cam.release()
+
+# Close all OpenCV windows
+cv2.destroyAllWindows()
+
+# Close Arduino connection
+arduino.close()
